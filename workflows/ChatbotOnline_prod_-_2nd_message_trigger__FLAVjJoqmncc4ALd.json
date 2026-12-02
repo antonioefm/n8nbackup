@@ -3,12 +3,12 @@
   "name": "ChatbotOnline prod - 2nd message trigger",
   "description": null,
   "active": true,
-  "activeVersionId": "f5f0d392-fd4c-408d-9984-0959c046cc17",
+  "activeVersionId": "a6c16def-808a-4da7-986d-f75bffce9806",
   "createdAt": "2026-09-21T11:11:32.079Z",
-  "updatedAt": "2026-10-19T20:58:45.011Z",
+  "updatedAt": "2026-12-01T12:57:55.257Z",
   "isArchived": false,
-  "versionId": "f5f0d392-fd4c-408d-9984-0959c046cc17",
-  "versionCounter": 8,
+  "versionId": "a6c16def-808a-4da7-986d-f75bffce9806",
+  "versionCounter": 9,
   "sourceWorkflowId": null,
   "triggerCount": 1,
   "nodes": [
@@ -3411,6 +3411,87 @@
       "parameters": {
         "jsCode": "// Not diverted - hand the classifier output onward so Switch and every branch\n// after it see exactly what they saw before claim detection was added.\nreturn [{ json: $('Ticket classification2').first().json, pairedItem: { item: 0 } }];"
       }
+    },
+    {
+      "id": "391ee0b6-684f-4411-ac2f-ae24a249a6f8",
+      "name": "Customer found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7824,
+        4528
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cf-found",
+              "leftValue": "={{ Number($json.statusCode) === 200 && !!$json.body }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "notes": "Refund request in a reply: continue only when bot/search returned the customer (200). Anything else (404 userNotFound, payments error) goes to manual CS instead of the refund flow."
+    },
+    {
+      "id": "895afdc2-2248-471c-90e8-ffacbfb796c4",
+      "name": "Customer not found: build note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8048,
+        4960
+      ],
+      "parameters": {
+        "jsCode": "// Refund request in a reply, but bot/search did not return the customer.\n// 404 api.errors.bot.userNotFound = no account for the requester's email;\n// any other failure = the payments lookup itself failed. Either way the ticket\n// goes to manual CS: internal note, status Open, Allow automation = no (when\n// configured). No reply is sent to the customer and the refund flow is not called.\n// Never throws: on any problem it still returns a usable note.\n\nconst cfg = $('Get Project Config').first().json || {};\n\nlet search = {};\ntry { search = $('DEV bot/search1').first().json || {}; } catch (e) { search = {}; }\n\nlet ticketId = null;\nlet email = '';\ntry {\n  const otc = $('Aggregate').first().json.data[0].original_ticket_content || {};\n  ticketId = otc.ticket_id;\n  email = String(otc.user_email == null ? '' : otc.user_email).trim();\n} catch (e) { /* keep defaults */ }\n\nlet errText = '';\ntry {\n  const err = search.error;\n  if (err) errText = String(err.message || err.description || JSON.stringify(err));\n} catch (e) { errText = ''; }\n\nconst statusCode = Number(search.statusCode);\nconst notFound = /userNotFound/i.test(errText) || /^\\s*404\\b/.test(errText) || statusCode === 404;\nconst forEmail = email ? \" (\" + email + \")\" : '';\n\nlet lines;\nif (notFound) {\n  lines = [\n    \"Note: The customer asked for a refund in a reply, but no account was found in the payments system for the requester's email\" + forEmail + \".\",\n    'The account may be registered under a different email address.'\n  ];\n} else {\n  let detail = errText ? errText.slice(0, 200) : (Number.isFinite(statusCode) ? 'status ' + statusCode : 'no response');\n  lines = [\n    \"Note: The customer asked for a refund in a reply, but the payments lookup for the requester's email\" + forEmail + ' failed (' + detail + ').'\n  ];\n}\nlines.push('', 'Automation has been stopped and no reply was sent to the customer. Please handle this ticket manually.');\n\nconst zendeskBody = { ticket: { comment: { public: false, body: lines.join('\\n') } } };\n\nconst openStatusId = Number(cfg.ticket_custom_status_open_id);\nif (Number.isFinite(openStatusId) && openStatusId > 0) {\n  zendeskBody.ticket.custom_status_id = openStatusId;\n}\nconst allowFieldId = Number(cfg.ticket_field_allow_automation);\nif (Number.isFinite(allowFieldId) && allowFieldId > 0) {\n  zendeskBody.ticket.custom_fields = [{ id: allowFieldId, value: '_no_' }];\n}\n\nreturn [{\n  json: {\n    ticket_id: ticketId,\n    reason: notFound ? 'user_not_found' : 'lookup_failed',\n    zendesk_body: zendeskBody\n  },\n  pairedItem: { item: 0 }\n}];"
+      },
+      "notes": "Internal note + status Open + Allow automation _no_ (config-driven). Distinguishes user not found (404) from a failed lookup.",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "58027fe4-5d4a-46d4-9714-d2e7c1366ef4",
+      "name": "Customer not found: internal note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        8272,
+        4960
+      ],
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "jsonBody": "={{ JSON.stringify($json.zendesk_body) }}",
+        "method": "PUT",
+        "nodeCredentialType": "zendeskOAuth2Api",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ \"https://\" + $(\"Get Project Config\").first().json.zendesk_domain + \".zendesk.com/api/v2/tickets/\" + $json.ticket_id }}"
+      },
+      "credentials": {
+        "zendeskOAuth2Api": {
+          "id": "xtNsTJyxBcBUVrge",
+          "name": "Chatbotonline Zendesk OAuth"
+        }
+      },
+      "notes": "PUT the note to the ticket. No reply to the customer.",
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
     }
   ],
   "connections": {
@@ -4336,7 +4417,36 @@
       "main": [
         [
           {
+            "node": "Customer found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer found?": {
+      "main": [
+        [
+          {
             "node": "Case 6: Evaluate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Customer not found: build note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer not found: build note": {
+      "main": [
+        [
+          {
+            "node": "Customer not found: internal note",
             "type": "main",
             "index": 0
           }
@@ -4386,7 +4496,7 @@
     }
   ],
   "activeVersion": {
-    "versionId": "f5f0d392-fd4c-408d-9984-0959c046cc17",
+    "versionId": "a6c16def-808a-4da7-986d-f75bffce9806",
     "workflowId": "FLAVjJoqmncc4ALd",
     "nodes": [
       {
@@ -7788,6 +7898,87 @@
         "parameters": {
           "jsCode": "// Not diverted - hand the classifier output onward so Switch and every branch\n// after it see exactly what they saw before claim detection was added.\nreturn [{ json: $('Ticket classification2').first().json, pairedItem: { item: 0 } }];"
         }
+      },
+      {
+        "id": "391ee0b6-684f-4411-ac2f-ae24a249a6f8",
+        "name": "Customer found?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          7824,
+          4528
+        ],
+        "parameters": {
+          "conditions": {
+            "combinator": "and",
+            "conditions": [
+              {
+                "id": "cf-found",
+                "leftValue": "={{ Number($json.statusCode) === 200 && !!$json.body }}",
+                "operator": {
+                  "operation": "true",
+                  "singleValue": true,
+                  "type": "boolean"
+                },
+                "rightValue": ""
+              }
+            ],
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            }
+          },
+          "options": {}
+        },
+        "notes": "Refund request in a reply: continue only when bot/search returned the customer (200). Anything else (404 userNotFound, payments error) goes to manual CS instead of the refund flow."
+      },
+      {
+        "id": "895afdc2-2248-471c-90e8-ffacbfb796c4",
+        "name": "Customer not found: build note",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          8048,
+          4960
+        ],
+        "parameters": {
+          "jsCode": "// Refund request in a reply, but bot/search did not return the customer.\n// 404 api.errors.bot.userNotFound = no account for the requester's email;\n// any other failure = the payments lookup itself failed. Either way the ticket\n// goes to manual CS: internal note, status Open, Allow automation = no (when\n// configured). No reply is sent to the customer and the refund flow is not called.\n// Never throws: on any problem it still returns a usable note.\n\nconst cfg = $('Get Project Config').first().json || {};\n\nlet search = {};\ntry { search = $('DEV bot/search1').first().json || {}; } catch (e) { search = {}; }\n\nlet ticketId = null;\nlet email = '';\ntry {\n  const otc = $('Aggregate').first().json.data[0].original_ticket_content || {};\n  ticketId = otc.ticket_id;\n  email = String(otc.user_email == null ? '' : otc.user_email).trim();\n} catch (e) { /* keep defaults */ }\n\nlet errText = '';\ntry {\n  const err = search.error;\n  if (err) errText = String(err.message || err.description || JSON.stringify(err));\n} catch (e) { errText = ''; }\n\nconst statusCode = Number(search.statusCode);\nconst notFound = /userNotFound/i.test(errText) || /^\\s*404\\b/.test(errText) || statusCode === 404;\nconst forEmail = email ? \" (\" + email + \")\" : '';\n\nlet lines;\nif (notFound) {\n  lines = [\n    \"Note: The customer asked for a refund in a reply, but no account was found in the payments system for the requester's email\" + forEmail + \".\",\n    'The account may be registered under a different email address.'\n  ];\n} else {\n  let detail = errText ? errText.slice(0, 200) : (Number.isFinite(statusCode) ? 'status ' + statusCode : 'no response');\n  lines = [\n    \"Note: The customer asked for a refund in a reply, but the payments lookup for the requester's email\" + forEmail + ' failed (' + detail + ').'\n  ];\n}\nlines.push('', 'Automation has been stopped and no reply was sent to the customer. Please handle this ticket manually.');\n\nconst zendeskBody = { ticket: { comment: { public: false, body: lines.join('\\n') } } };\n\nconst openStatusId = Number(cfg.ticket_custom_status_open_id);\nif (Number.isFinite(openStatusId) && openStatusId > 0) {\n  zendeskBody.ticket.custom_status_id = openStatusId;\n}\nconst allowFieldId = Number(cfg.ticket_field_allow_automation);\nif (Number.isFinite(allowFieldId) && allowFieldId > 0) {\n  zendeskBody.ticket.custom_fields = [{ id: allowFieldId, value: '_no_' }];\n}\n\nreturn [{\n  json: {\n    ticket_id: ticketId,\n    reason: notFound ? 'user_not_found' : 'lookup_failed',\n    zendesk_body: zendeskBody\n  },\n  pairedItem: { item: 0 }\n}];"
+        },
+        "notes": "Internal note + status Open + Allow automation _no_ (config-driven). Distinguishes user not found (404) from a failed lookup.",
+        "onError": "continueRegularOutput"
+      },
+      {
+        "id": "58027fe4-5d4a-46d4-9714-d2e7c1366ef4",
+        "name": "Customer not found: internal note",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.3,
+        "position": [
+          8272,
+          4960
+        ],
+        "parameters": {
+          "authentication": "predefinedCredentialType",
+          "jsonBody": "={{ JSON.stringify($json.zendesk_body) }}",
+          "method": "PUT",
+          "nodeCredentialType": "zendeskOAuth2Api",
+          "options": {},
+          "sendBody": true,
+          "specifyBody": "json",
+          "url": "={{ \"https://\" + $(\"Get Project Config\").first().json.zendesk_domain + \".zendesk.com/api/v2/tickets/\" + $json.ticket_id }}"
+        },
+        "credentials": {
+          "zendeskOAuth2Api": {
+            "id": "xtNsTJyxBcBUVrge",
+            "name": "Chatbotonline Zendesk OAuth"
+          }
+        },
+        "notes": "PUT the note to the ticket. No reply to the customer.",
+        "onError": "continueRegularOutput",
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 2000
       }
     ],
     "connections": {
@@ -8713,7 +8904,36 @@
         "main": [
           [
             {
+              "node": "Customer found?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Customer found?": {
+        "main": [
+          [
+            {
               "node": "Case 6: Evaluate",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Customer not found: build note",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Customer not found: build note": {
+        "main": [
+          [
+            {
+              "node": "Customer not found: internal note",
               "type": "main",
               "index": 0
             }
@@ -8722,20 +8942,20 @@
       }
     },
     "nodeGroups": [],
-    "authors": "Antonio antonio.marusic@efuturemedia.com",
-    "name": null,
-    "description": null,
+    "authors": "Antonio antonio.marusic@efuturemedia.com (via MCP)",
+    "name": "Customer found? check before the reply refund flow",
+    "description": "Refund request in a reply: customer not found (404) or failed lookup -> internal note, status Open, Allow automation _no_, refund flow not called. Published 1 Dec 2026 on Antonio's go.",
     "autosaved": false,
-    "createdAt": "2026-10-19T20:58:45.013Z",
-    "updatedAt": "2026-10-19T20:58:45.013Z",
+    "createdAt": "2026-12-01T12:57:55.259Z",
+    "updatedAt": "2026-12-01T13:03:32.000Z",
     "workflowPublishHistory": [
       {
-        "id": 2794,
+        "id": 3429,
         "workflowId": "FLAVjJoqmncc4ALd",
-        "versionId": "f5f0d392-fd4c-408d-9984-0959c046cc17",
+        "versionId": "a6c16def-808a-4da7-986d-f75bffce9806",
         "event": "activated",
         "userId": "6c3517ce-9655-4c91-8b84-23fe9d042f7e",
-        "createdAt": "2026-10-20T08:18:19.130Z"
+        "createdAt": "2026-12-01T13:03:31.920Z"
       }
     ]
   },
