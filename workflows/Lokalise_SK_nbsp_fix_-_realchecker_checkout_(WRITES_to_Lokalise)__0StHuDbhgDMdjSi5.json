@@ -1,0 +1,198 @@
+{
+  "id": "0StHuDbhgDMdjSi5",
+  "name": "Lokalise SK nbsp fix - realchecker checkout (WRITES to Lokalise)",
+  "description": "DONE 02.12.26: SK NBSPs - checkout consent x3 (exec 1110576); feature list x4 keys 885759502/504, 954493415/417 (exec 1110627). Put Translation disabled.",
+  "active": false,
+  "activeVersionId": null,
+  "createdAt": "2026-12-02T13:07:00.441Z",
+  "updatedAt": "2026-12-02T13:17:03.136Z",
+  "isArchived": false,
+  "versionId": "85e3d4cf-a972-4b08-b03b-b306e6bd161d",
+  "versionCounter": 6,
+  "sourceWorkflowId": null,
+  "triggerCount": 0,
+  "nodes": [
+    {
+      "id": "09f81238-1bd0-42be-8b36-5954d60ad0c5",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "568522ba-cf49-4332-b01a-339439676be2",
+      "name": "Fetch SK Translations",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.lokalise.com/api2/projects/964775386a3ce03ecca883.03770715/translations?filter_lang_id=799&limit=5000&page=1",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VW7WtJP8PzJMR813",
+          "name": "Lokalise read-only"
+        }
+      }
+    },
+    {
+      "id": "dfe68ef9-44d6-4950-bacd-f9b6791b3083",
+      "name": "Find Matches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const NEEDLES = ['relevantné informácie v', 'v základnom internetovom'];\nconst out = [];\nlet total = 0;\nfor (const it of $input.all()) {\n  const trs = it.json.translations || [];\n  total += trs.length;\n  for (const t of trs) {\n    if (typeof t.translation !== 'string') { continue; }\n    let hit = false;\n    for (const n of NEEDLES) { if (t.translation.indexOf(n) >= 0) { hit = true; } }\n    if (hit) { out.push({ json: { translation_id: t.translation_id, key_id: t.key_id, is_reviewed: t.is_reviewed, translation: t.translation } }); }\n  }\n}\nif (out.length === 0) { throw new Error('No match among ' + total + ' translations'); }\nreturn out;\n"
+      }
+    },
+    {
+      "id": "4a062451-b28d-4e35-a925-2cce192ffe7a",
+      "name": "Build Fixes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const N = ' ';\n// One-letter Slovak prepositions/conjunctions followed by an ordinary space -> NBSP.\nconst ONE = /(?<=^|[\\s „(])([aiouvszkAIOUVSZK]) (?=\\S)/g;\nconst TOK = /\\[%1\\$s:[A-Za-z]+\\]|<\\/?[a-zA-Z]+[^>]*>/g;\nconst out = [];\nfor (const it of $input.all()) {\n  const j = it.json;\n  const v = j.translation.replace(ONE, '$1' + N);\n  if (v === j.translation) { continue; }\n  if ((j.translation.match(TOK) || []).join('|') !== (v.match(TOK) || []).join('|')) { throw new Error('Tag/placeholder changed in ' + j.key_id); }\n  if (v.replace(/ /g, ' ') !== j.translation.replace(/ /g, ' ')) { throw new Error('Unexpected change in ' + j.key_id); }\n  out.push({ json: { translation_id: j.translation_id, key_id: j.key_id, is_reviewed: j.is_reviewed, before: j.translation, translation: v, preview: v.replace(/ /g, '⍽') } });\n}\nreturn out;\n",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "b3ce62ee-9a5a-4aec-a8e1-c81778f868b0",
+      "name": "Put Translation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify({ translation: $json.translation }) }}",
+        "method": "PUT",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchInterval": 300,
+              "batchSize": 1
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ 'https://api.lokalise.com/api2/projects/964775386a3ce03ecca883.03770715/translations/' + $json.translation_id }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "4cb6G6nZVVtP4HIO",
+          "name": "Lokalise access token read-write"
+        }
+      },
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Fetch SK Translations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch SK Translations": {
+      "main": [
+        [
+          {
+            "node": "Find Matches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Matches": {
+      "main": [
+        [
+          {
+            "node": "Build Fixes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Fixes": {
+      "main": [
+        [
+          {
+            "node": "Put Translation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "staticData": null,
+  "pinData": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "tags": [],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "0StHuDbhgDMdjSi5",
+      "projectId": "dEuUcqimhxflYu8w",
+      "project": {
+        "id": "dEuUcqimhxflYu8w",
+        "name": "Internationalization ",
+        "type": "team",
+        "icon": {
+          "type": "icon",
+          "value": "layers"
+        },
+        "description": "",
+        "customTelemetryTags": [],
+        "creatorId": null,
+        "createdAt": "2025-09-16T08:57:53.831Z",
+        "updatedAt": "2025-09-16T09:09:05.000Z"
+      },
+      "createdAt": "2026-12-02T13:07:00.446Z",
+      "updatedAt": "2026-12-02T13:07:00.446Z"
+    }
+  ],
+  "activeVersion": null,
+  "parentFolder": null
+}
