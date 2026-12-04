@@ -1,0 +1,486 @@
+{
+  "id": "miKCwBbH93oN4Veo",
+  "name": "REALCHECK-992 key context (WRITES to Lokalise)",
+  "description": "DONE 02.12.26: REALCHECK-992 push 14:30 CET (PR #828) - 55 keys 993022417-471 tagged REALCHECK-992/REALCHECK-920/D - Product part - Search - Report + descriptions; screenshots 7358475-79 on 33 keys. Unpublished.",
+  "active": false,
+  "activeVersionId": null,
+  "createdAt": "2026-12-02T13:39:26.038Z",
+  "updatedAt": "2026-12-02T13:40:13.219Z",
+  "isArchived": false,
+  "versionId": "11cfd8d5-cf3d-4c63-9993-88a90a0d130a",
+  "versionCounter": 2,
+  "sourceWorkflowId": null,
+  "triggerCount": 1,
+  "nodes": [
+    {
+      "id": "a51ac244-f5d6-4eb6-9c38-0cd6c47752f9",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "a1085762-e166-47bb-95a1-198b233fcff6",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {
+          "rawBody": false
+        }
+      },
+      "webhookId": "dbab0903-386b-4163-841e-d8186a35eb6f"
+    },
+    {
+      "id": "d6b8f340-c68e-4521-9725-44d0a05584b6",
+      "name": "Guard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const it = $input.first().json; const h = it.headers || {}; if (h['x-run-token'] !== '5834e9aef0b6613f8618adf8aee9d80b05c69d1a') { throw new Error('bad token'); } const b = it.body || {}; if (!b.project_id || !b.keys) { throw new Error('bad payload'); } return [{ json: { project_id: b.project_id, ids: Object.keys(b.keys).join(','), sha: b.sha || '' } }];"
+      }
+    },
+    {
+      "id": "402335d6-db25-4589-94e8-62ef4c1c8773",
+      "name": "Get Keys",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.lokalise.com/api2/projects/{{ $json.project_id }}/keys?include_screenshots=1&limit=500&filter_key_ids={{ $json.ids }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "4cb6G6nZVVtP4HIO",
+          "name": "Lokalise access token read-write"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b8639991-cc00-462b-9281-b63de92c690f",
+      "name": "Build",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const b = $('Webhook').first().json.body; const keys = (($input.first().json.body || {}).keys) || []; const put = []; const report = []; const noShot = [];\nfor (const k of keys) { if (k.is_archived) continue; const want = b.keys[String(k.key_id)]; if (!want) continue; const e = { key_id: k.key_id }; const newTags = (want.tags || []).filter(t => !(k.tags || []).includes(t)); if (newTags.length) { e.tags = newTags; e.merge_tags = true; } const descEmpty = !(k.description || '').trim(); if (want.description && descEmpty) e.description = want.description; if (e.tags || e.description) put.push(e); report.push({ id: k.key_id, tags_added: newTags, desc_written: !!e.description, desc_kept: !descEmpty, had_shot: (k.screenshots || []).length > 0 }); if (!(k.screenshots || []).length) noShot.push(k.key_id); }\nreturn [{ json: { project_id: b.project_id, skip: put.length === 0, body: { keys: put.length ? put : [{ key_id: 0 }] }, put_count: put.length, found: keys.length, report: report, no_shot: noShot } }];"
+      }
+    },
+    {
+      "id": "69cad522-ee6c-4067-be52-2e319c8107da",
+      "name": "Put Keys",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.lokalise.com/api2/projects/{{ $json.project_id }}/keys",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.skip ? { keys: [] } : $json.body) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "4cb6G6nZVVtP4HIO",
+          "name": "Lokalise access token read-write"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": true
+    },
+    {
+      "id": "5d60ee9d-5c20-4567-9190-32780dd9728f",
+      "name": "Shot Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const b = $('Webhook').first().json.body; const noShot = $('Build').first().json.no_shot; const out = []; for (const s of (b.screenshots || [])) { const ids = s.key_ids.filter(i => noShot.includes(i)); if (ids.length) out.push({ data: 'data:image/jpeg;base64,' + s.data, title: s.title, description: s.description, ocr: false, key_ids: ids, tags: s.tags || [] }); } return [{ json: { project_id: b.project_id, count: out.length, body: { screenshots: out } } }];"
+      }
+    },
+    {
+      "id": "1dbf55cb-3816-41dd-94ca-09f9ceb6b987",
+      "name": "Post Screenshots",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.lokalise.com/api2/projects/{{ $json.project_id }}/screenshots",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.count ? $json.body : { screenshots: [] }) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "4cb6G6nZVVtP4HIO",
+          "name": "Lokalise access token read-write"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": true
+    },
+    {
+      "id": "0947b8ee-46ff-45b5-8ed6-52a0cdc12afe",
+      "name": "Commit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1568,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/repos/QR-CODE-App/realchecker-frontend/commits/{{ $('Guard').first().json.sha }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "githubApi": {
+          "id": "mUh6urSdgDMQojf1",
+          "name": "GitHub account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "574dac9a-1461-46c0-83d5-fd10d03ea0af",
+      "name": "On Main",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1792,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/repos/QR-CODE-App/realchecker-frontend/compare/main...{{ $('Guard').first().json.sha }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "githubApi": {
+          "id": "mUh6urSdgDMQojf1",
+          "name": "GitHub account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f8a23045-fa75-42d8-814d-9a00821b5bd5",
+      "name": "On Develop",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2016,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/repos/QR-CODE-App/realchecker-frontend/compare/develop...{{ $('Guard').first().json.sha }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "githubApi": {
+          "id": "mUh6urSdgDMQojf1",
+          "name": "GitHub account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "fcda1f59-c610-4629-be29-d199fb95d4dd",
+      "name": "Read Back",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2240,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.lokalise.com/api2/projects/{{ $('Guard').first().json.project_id }}/keys?include_screenshots=1&limit=500&filter_key_ids={{ $('Guard').first().json.ids }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "4cb6G6nZVVtP4HIO",
+          "name": "Lokalise access token read-write"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "df6fc8eb-9562-45d9-9872-4e337a3b2555",
+      "name": "Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2464,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const b = $('Webhook').first().json.body; const bu = $('Build').first().json; const put = $('Put Keys').first().json; const sh = $('Post Screenshots').first().json; const c = $('Commit').first().json; const m = $('On Main').first().json; const d = $('On Develop').first().json; const keys = (($input.first().json.body || {}).keys) || [];\nconst problems = []; for (const k of keys) { const want = b.keys[String(k.key_id)]; const missingTags = (want.tags || []).filter(t => !(k.tags || []).includes(t)); if (missingTags.length) problems.push({ id: k.key_id, missing_tags: missingTags }); if (!(k.description || '').trim()) problems.push({ id: k.key_id, no_description: true }); if (!(k.tags || []).includes('main') && !(k.tags || []).includes('develop')) problems.push({ id: k.key_id, push_tag_lost: true }); }\nconst cb = c.body || {};\nreturn [{ json: { found: bu.found, put_count: bu.put_count, put_status: put.statusCode, put_errors: put.body && put.body.errors, shot_status: sh.statusCode, shots: sh.body && (sh.body.screenshots || []).map(s => ({ id: s.screenshot_id, keys: (s.key_ids || []).length, title: s.title })), shot_errors: sh.body && (sh.body.errors || sh.body.error), report: bu.report, problems: problems, after_shots: keys.filter(k => (k.screenshots || []).length).length, commit: { status: c.statusCode, msg: cb.commit && cb.commit.message, login: cb.author && cb.author.login, name: cb.commit && cb.commit.author && cb.commit.author.name, date: cb.commit && cb.commit.committer && cb.commit.committer.date, parents: (cb.parents || []).length }, in_main: m.body && m.body.status, in_develop: d.body && d.body.status } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard": {
+      "main": [
+        [
+          {
+            "node": "Get Keys",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Keys": {
+      "main": [
+        [
+          {
+            "node": "Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build": {
+      "main": [
+        [
+          {
+            "node": "Put Keys",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Put Keys": {
+      "main": [
+        [
+          {
+            "node": "Shot Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shot Body": {
+      "main": [
+        [
+          {
+            "node": "Post Screenshots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Screenshots": {
+      "main": [
+        [
+          {
+            "node": "Commit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Commit": {
+      "main": [
+        [
+          {
+            "node": "On Main",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On Main": {
+      "main": [
+        [
+          {
+            "node": "On Develop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On Develop": {
+      "main": [
+        [
+          {
+            "node": "Read Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Back": {
+      "main": [
+        [
+          {
+            "node": "Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "staticData": null,
+  "pinData": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "tags": [],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "miKCwBbH93oN4Veo",
+      "projectId": "dEuUcqimhxflYu8w",
+      "project": {
+        "id": "dEuUcqimhxflYu8w",
+        "name": "Internationalization ",
+        "type": "team",
+        "icon": {
+          "type": "icon",
+          "value": "layers"
+        },
+        "description": "",
+        "customTelemetryTags": [],
+        "creatorId": null,
+        "createdAt": "2025-09-16T08:57:53.831Z",
+        "updatedAt": "2025-09-16T09:09:05.000Z"
+      },
+      "createdAt": "2026-12-02T13:39:26.040Z",
+      "updatedAt": "2026-12-02T13:39:26.040Z"
+    }
+  ],
+  "activeVersion": null,
+  "parentFolder": null
+}
