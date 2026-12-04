@@ -1,0 +1,423 @@
+{
+  "id": "o5E8qSTK9ktDfDut",
+  "name": "ResumeWise prod - CS agent - Confluence sync",
+  "description": "Daily copy of the ResumeWise CS Confluence pages into cs_agent_knowledge for the CS AI agent. Draft.",
+  "active": true,
+  "activeVersionId": "cd87ae44-6ff4-435a-a23b-dc0cac0d038b",
+  "createdAt": "2026-12-01T14:07:17.887Z",
+  "updatedAt": "2026-12-01T14:07:24.695Z",
+  "isArchived": false,
+  "versionId": "cd87ae44-6ff4-435a-a23b-dc0cac0d038b",
+  "versionCounter": 2,
+  "sourceWorkflowId": null,
+  "triggerCount": 1,
+  "nodes": [
+    {
+      "id": "e6db5da4-b48c-4ed8-878a-ebf05c32a79e",
+      "name": "Run now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e9f9cdb6-f968-4810-aa9f-b4c2aaffea7d",
+      "name": "Get Confluence pages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://futuremedia.atlassian.net/wiki/rest/api/content/search?cql=%28ancestor%20%3D%202186674350%20OR%20id%20%3D%202186674288%29%20AND%20type%20%3D%20page&expand=body.storage,version&limit=100",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "jiraSoftwareCloudApi",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "jiraSoftwareCloudApi": {
+          "id": "vXyadK9bOxpEt9lU",
+          "name": "Jira API Antonio token"
+        }
+      }
+    },
+    {
+      "id": "6c590d52-998f-4c44-ae25-17e26da82ea0",
+      "name": "Pages to rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "jsCode": "// Converts the Confluence pages to plain text rows for cs_agent_knowledge.\nconst res = ($input.first().json || {}).results || [];\nif (!res.length) {\n  throw new Error('Confluence returned no pages. The existing knowledge rows were left as they are.');\n}\n\nfunction decode(s) {\n  return s.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')\n    .replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&rsquo;/g, \"'\").replace(/&lsquo;/g, \"'\")\n    .replace(/&ldquo;/g, '\"').replace(/&rdquo;/g, '\"').replace(/&ndash;/g, '-').replace(/&mdash;/g, '-').replace(/&hellip;/g, '...');\n}\n\nfunction toText(html) {\n  let s = String(html || '');\n  s = s.replace(/<h([1-6])[^>]*>/gi, function (m, l) { return '\\n' + '#'.repeat(Math.min(6, Number(l) + 2)) + ' '; });\n  s = s.replace(/<li[^>]*>/gi, '\\n- ');\n  s = s.replace(/<\\/t[dh]>/gi, ' | ');\n  s = s.replace(/<(br|\\/p|\\/h[1-6]|\\/tr|\\/div|\\/ul|\\/ol)[^>]*>/gi, '\\n');\n  s = s.replace(/<[^>]+>/g, '');\n  s = decode(s);\n  s = s.replace(/[ \\t]+\\n/g, '\\n').replace(/[ \\t]{2,}/g, ' ').replace(/\\n{3,}/g, '\\n\\n').trim();\n  return s;\n}\n\nconst now = new Date().toISOString();\nreturn res.map(function (p) {\n  const body = p.body && p.body.storage ? p.body.storage.value : '';\n  return {\n    json: {\n      brand: 'resumewise_prod',\n      section: 'confluence',\n      key: String(p.id),\n      title: String(p.title || ''),\n      content: toText(body).slice(0, 20000),\n      version: 'v' + (p.version && p.version.number ? p.version.number : ''),\n      active: true,\n      source: 'confluence',\n      sort_order: 20,\n      updated_at: (p.version && p.version.when) ? p.version.when : now\n    }\n  };\n});\n"
+      }
+    },
+    {
+      "id": "9f336746-17ea-4a97-bbd8-742042e13f7a",
+      "name": "Upsert into cs_agent_knowledge",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        96
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Y20bArhKkSY2YAXk"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "brand",
+              "condition": "eq",
+              "keyValue": "={{ $json.brand }}"
+            },
+            {
+              "keyName": "section",
+              "condition": "eq",
+              "keyValue": "={{ $json.section }}"
+            },
+            {
+              "keyName": "key",
+              "condition": "eq",
+              "keyValue": "={{ $json.key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "451c6416-5fc0-4ea6-b058-a00a556ac27e",
+      "name": "Daily 05:17",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 5,
+              "triggerAtMinute": 17
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Run now": {
+      "main": [
+        [
+          {
+            "node": "Get Confluence pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Confluence pages": {
+      "main": [
+        [
+          {
+            "node": "Pages to rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pages to rows": {
+      "main": [
+        [
+          {
+            "node": "Upsert into cs_agent_knowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 05:17": {
+      "main": [
+        [
+          {
+            "node": "Get Confluence pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "BY3PNiyJJJ9EMdEi"
+  },
+  "staticData": {
+    "node:Daily 05:17": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "pinData": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "tags": [],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "o5E8qSTK9ktDfDut",
+      "projectId": "CH8lyrRTH2IOvQOj",
+      "project": {
+        "id": "CH8lyrRTH2IOvQOj",
+        "name": "Operations Department",
+        "type": "team",
+        "icon": {
+          "type": "icon",
+          "value": "layers"
+        },
+        "description": "",
+        "customTelemetryTags": [],
+        "creatorId": null,
+        "createdAt": "2025-09-12T13:10:08.326Z",
+        "updatedAt": "2025-09-16T08:57:49.000Z"
+      },
+      "createdAt": "2026-12-01T14:07:17.889Z",
+      "updatedAt": "2026-12-01T14:07:17.889Z"
+    }
+  ],
+  "activeVersion": {
+    "versionId": "cd87ae44-6ff4-435a-a23b-dc0cac0d038b",
+    "workflowId": "o5E8qSTK9ktDfDut",
+    "nodes": [
+      {
+        "id": "e6db5da4-b48c-4ed8-878a-ebf05c32a79e",
+        "name": "Run now",
+        "type": "n8n-nodes-base.manualTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          0
+        ],
+        "parameters": {}
+      },
+      {
+        "id": "e9f9cdb6-f968-4810-aa9f-b4c2aaffea7d",
+        "name": "Get Confluence pages",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.3,
+        "position": [
+          224,
+          96
+        ],
+        "parameters": {
+          "method": "GET",
+          "url": "https://futuremedia.atlassian.net/wiki/rest/api/content/search?cql=%28ancestor%20%3D%202186674350%20OR%20id%20%3D%202186674288%29%20AND%20type%20%3D%20page&expand=body.storage,version&limit=100",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "jiraSoftwareCloudApi",
+          "options": {
+            "timeout": 60000
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 5000,
+        "credentials": {
+          "jiraSoftwareCloudApi": {
+            "id": "vXyadK9bOxpEt9lU",
+            "name": "Jira API Antonio token"
+          }
+        }
+      },
+      {
+        "id": "6c590d52-998f-4c44-ae25-17e26da82ea0",
+        "name": "Pages to rows",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          448,
+          96
+        ],
+        "parameters": {
+          "jsCode": "// Converts the Confluence pages to plain text rows for cs_agent_knowledge.\nconst res = ($input.first().json || {}).results || [];\nif (!res.length) {\n  throw new Error('Confluence returned no pages. The existing knowledge rows were left as they are.');\n}\n\nfunction decode(s) {\n  return s.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')\n    .replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&rsquo;/g, \"'\").replace(/&lsquo;/g, \"'\")\n    .replace(/&ldquo;/g, '\"').replace(/&rdquo;/g, '\"').replace(/&ndash;/g, '-').replace(/&mdash;/g, '-').replace(/&hellip;/g, '...');\n}\n\nfunction toText(html) {\n  let s = String(html || '');\n  s = s.replace(/<h([1-6])[^>]*>/gi, function (m, l) { return '\\n' + '#'.repeat(Math.min(6, Number(l) + 2)) + ' '; });\n  s = s.replace(/<li[^>]*>/gi, '\\n- ');\n  s = s.replace(/<\\/t[dh]>/gi, ' | ');\n  s = s.replace(/<(br|\\/p|\\/h[1-6]|\\/tr|\\/div|\\/ul|\\/ol)[^>]*>/gi, '\\n');\n  s = s.replace(/<[^>]+>/g, '');\n  s = decode(s);\n  s = s.replace(/[ \\t]+\\n/g, '\\n').replace(/[ \\t]{2,}/g, ' ').replace(/\\n{3,}/g, '\\n\\n').trim();\n  return s;\n}\n\nconst now = new Date().toISOString();\nreturn res.map(function (p) {\n  const body = p.body && p.body.storage ? p.body.storage.value : '';\n  return {\n    json: {\n      brand: 'resumewise_prod',\n      section: 'confluence',\n      key: String(p.id),\n      title: String(p.title || ''),\n      content: toText(body).slice(0, 20000),\n      version: 'v' + (p.version && p.version.number ? p.version.number : ''),\n      active: true,\n      source: 'confluence',\n      sort_order: 20,\n      updated_at: (p.version && p.version.when) ? p.version.when : now\n    }\n  };\n});\n"
+        }
+      },
+      {
+        "id": "9f336746-17ea-4a97-bbd8-742042e13f7a",
+        "name": "Upsert into cs_agent_knowledge",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          672,
+          96
+        ],
+        "parameters": {
+          "resource": "row",
+          "operation": "upsert",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "Y20bArhKkSY2YAXk"
+          },
+          "matchType": "allConditions",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "brand",
+                "condition": "eq",
+                "keyValue": "={{ $json.brand }}"
+              },
+              {
+                "keyName": "section",
+                "condition": "eq",
+                "keyValue": "={{ $json.section }}"
+              },
+              {
+                "keyName": "key",
+                "condition": "eq",
+                "keyValue": "={{ $json.key }}"
+              }
+            ]
+          },
+          "columns": {
+            "mappingMode": "autoMapInputData",
+            "value": {},
+            "matchingColumns": [],
+            "schema": []
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "451c6416-5fc0-4ea6-b058-a00a556ac27e",
+        "name": "Daily 05:17",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          0,
+          192
+        ],
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "days",
+                "daysInterval": 1,
+                "triggerAtHour": 5,
+                "triggerAtMinute": 17
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "connections": {
+      "Run now": {
+        "main": [
+          [
+            {
+              "node": "Get Confluence pages",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Get Confluence pages": {
+        "main": [
+          [
+            {
+              "node": "Pages to rows",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Pages to rows": {
+        "main": [
+          [
+            {
+              "node": "Upsert into cs_agent_knowledge",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Daily 05:17": {
+        "main": [
+          [
+            {
+              "node": "Get Confluence pages",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "nodeGroups": [],
+    "authors": "Antonio antonio.marusic@efuturemedia.com (via MCP)",
+    "name": "V1 go-live",
+    "description": "Daily sync of the RW CS Confluence pages into cs_agent_knowledge.",
+    "autosaved": false,
+    "createdAt": "2026-12-01T14:07:24.697Z",
+    "updatedAt": "2026-12-01T14:52:56.000Z",
+    "workflowPublishHistory": [
+      {
+        "id": 3453,
+        "workflowId": "o5E8qSTK9ktDfDut",
+        "versionId": "cd87ae44-6ff4-435a-a23b-dc0cac0d038b",
+        "event": "activated",
+        "userId": "6c3517ce-9655-4c91-8b84-23fe9d042f7e",
+        "createdAt": "2026-12-01T14:52:56.734Z"
+      }
+    ]
+  },
+  "parentFolder": {
+    "id": "iRRYDe0988IBaaPB",
+    "name": "CS agent (AI)",
+    "parentFolderId": null,
+    "createdAt": "2026-12-01T13:53:57.950Z",
+    "updatedAt": "2026-12-01T13:53:57.950Z"
+  }
+}
