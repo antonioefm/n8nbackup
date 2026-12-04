@@ -5,10 +5,10 @@
   "active": false,
   "activeVersionId": null,
   "createdAt": "2026-09-03T14:53:41.497Z",
-  "updatedAt": "2026-10-08T10:53:10.955Z",
+  "updatedAt": "2026-12-03T11:50:19.127Z",
   "isArchived": false,
-  "versionId": "75a4acb2-b79e-4d90-85d4-d159065b862d",
-  "versionCounter": 5,
+  "versionId": "94950c07-6761-430a-b9e2-c79cf4c1545c",
+  "versionCounter": 6,
   "sourceWorkflowId": null,
   "triggerCount": 0,
   "nodes": [
@@ -597,7 +597,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3740,
+        4400,
         120
       ],
       "parameters": {
@@ -661,7 +661,7 @@
         120
       ],
       "parameters": {
-        "jsCode": "// Internal note for agents: the account was located through an address other\n// than the requester's. Runs only on the matched branch (bot/search 200).\n\nconst ctx = $('Context').first().json;\n\nlet matchedEmail = null;\ntry {\n  const searches = $('Edit Fields (search)').all();\n  matchedEmail = searches.length ? searches[searches.length - 1].json.email : null;\n} catch (e) {\n  matchedEmail = null;\n}\n\nlet matchedSource = null;\ntry {\n  const sources = $('Merge and clean emails').first().json.email_sources || [];\n  const hit = sources.filter(s => s.email === matchedEmail);\n  matchedSource = hit.length ? hit[0].source : null;\n} catch (e) {\n  matchedSource = null;\n}\n\nlet foundIn = 'the ticket';\nif (matchedSource === 'body') foundIn = \"the customer's message\";\nif (matchedSource === 'ocr') foundIn = \"an image attached to the customer's message\";\n\nconst lines = [\n  \"Note: CS automation located the customer's account using an email address other than the requester's.\",\n  '',\n  'Account email: ' + String(matchedEmail),\n  'Found in: ' + foundIn\n];\nif (ctx.requester_email) {\n  lines.push('Requester email (no account found): ' + ctx.requester_email);\n}\n\nlet skipReason = null;\nif (ctx.source !== 'caller') skipReason = 'test_harness';\nelse if (!matchedEmail) skipReason = 'no_matched_email';\nelse if (!ctx.ticket_id) skipReason = 'no_ticket_id';\n\nreturn [{\n  json: {\n    post_note: skipReason === null,\n    skip_reason: skipReason,\n    ticket_id: ctx.ticket_id,\n    matched_email: matchedEmail,\n    matched_email_source: matchedSource,\n    zendesk_body: { ticket: { comment: { public: false, body: lines.join('\\n') } } }\n  },\n  pairedItem: { item: 0 }\n}];"
+        "jsCode": "// Internal note for agents: the account was located through an address other\n// than the requester's. Runs only on the matched branch (bot/search 200).\n\nconst ctx = $('Context').first().json;\n\nlet cfg = {};\ntry { cfg = $('Get Project Config').first().json || {}; } catch (e) { cfg = {}; }\nconst saveKey = String(cfg.user_field_account_email_key == null ? '' : cfg.user_field_account_email_key).trim();\n\nlet matchedEmail = null;\ntry {\n  const searches = $('Edit Fields (search)').all();\n  matchedEmail = searches.length ? searches[searches.length - 1].json.email : null;\n} catch (e) {\n  matchedEmail = null;\n}\n\nlet matchedSource = null;\ntry {\n  const sources = $('Merge and clean emails').first().json.email_sources || [];\n  const hit = sources.filter(s => s.email === matchedEmail);\n  matchedSource = hit.length ? hit[0].source : null;\n} catch (e) {\n  matchedSource = null;\n}\n\nlet foundIn = 'the ticket';\nif (matchedSource === 'body') foundIn = \"the customer's message\";\nif (matchedSource === 'ocr') foundIn = \"an image attached to the customer's message\";\n\nconst lines = [\n  \"Note: CS automation located the customer's account using an email address other than the requester's.\",\n  '',\n  'Account email: ' + String(matchedEmail),\n  'Found in: ' + foundIn\n];\nif (ctx.requester_email) {\n  lines.push('Email checked first (no account found): ' + ctx.requester_email);\n}\nif (saveKey) {\n  lines.push('', \"Saved to the requester's Zendesk profile (Payments account email), so later tickets and replies from this requester use it. Edit or clear it there if it's wrong.\");\n}\n\nlet skipReason = null;\nif (ctx.source !== 'caller') skipReason = 'test_harness';\nelse if (!matchedEmail) skipReason = 'no_matched_email';\nelse if (!ctx.ticket_id) skipReason = 'no_ticket_id';\n\nreturn [{\n  json: {\n    post_note: skipReason === null,\n    skip_reason: skipReason,\n    ticket_id: ctx.ticket_id,\n    matched_email: matchedEmail,\n    matched_email_source: matchedSource,\n    zendesk_body: { ticket: { comment: { public: false, body: lines.join('\\n') } } }\n  },\n  pairedItem: { item: 0 }\n}];"
       },
       "notes": "Builds the internal note for agents: which account email matched and where it was found. post_note is false on the TEST harness, so a test run never writes to a live ticket."
     },
@@ -725,6 +725,87 @@
         }
       },
       "notes": "Internal note only - no status, tag or field changes. Fail-open: a Zendesk error continues to Return: matched.",
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "381f89e4-4783-4cd8-b914-61984cbc1d89",
+      "name": "Account email: build update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        340
+      ],
+      "parameters": {
+        "jsCode": "// Save the matched account email on the requester's Zendesk profile, in the\n// user field named by config user_field_account_email_key (empty = feature off).\n// The main flow and the 2nd message trigger read that field from the trigger\n// payload and search payments with it, falling back to the requester's email.\n// Runs after the internal note; requester_id comes from the note's PUT response.\n// Never throws: on any problem it returns save = false with a reason.\n\nlet cfg = {};\ntry { cfg = $('Get Project Config').first().json || {}; } catch (e) { cfg = {}; }\nconst key = String(cfg.user_field_account_email_key == null ? '' : cfg.user_field_account_email_key).trim();\n\nlet note = {};\ntry { note = $('Build account note').first().json || {}; } catch (e) { note = {}; }\nconst email = String(note.matched_email == null ? '' : note.matched_email).trim().toLowerCase();\n\nlet requesterId = null;\ntry {\n  const resp = $input.first().json || {};\n  requesterId = (resp.ticket && resp.ticket.requester_id) ? resp.ticket.requester_id : null;\n} catch (e) { requesterId = null; }\n\nconst EMAIL_RE = /^[^@\\s\"'<>]+@[^@\\s\"'<>]+\\.[^@\\s\"'<>]+$/;\n\nlet skipReason = null;\nif (!key) skipReason = 'feature_off';\nelse if (!/^[A-Za-z0-9_]+$/.test(key)) skipReason = 'bad_field_key';\nelse if (!EMAIL_RE.test(email)) skipReason = 'no_valid_email';\nelse if (!requesterId) skipReason = 'no_requester_id';\nelse if (!cfg.zendesk_domain) skipReason = 'no_zendesk_domain';\n\nconst userFields = {};\nuserFields[key || 'missing'] = email;\n\nreturn [{\n  json: {\n    save: skipReason === null,\n    skip_reason: skipReason,\n    requester_id: requesterId,\n    field_key: key,\n    url: 'https://' + String(cfg.zendesk_domain || 'missing') + '.zendesk.com/api/v2/users/' + String(requesterId || 'missing') + '.json',\n    body: { user: { user_fields: userFields } }\n  },\n  pairedItem: { item: 0 }\n}];"
+      },
+      "notes": "Builds the PUT that saves the matched email on the requester's Zendesk profile (user field from config user_field_account_email_key). save = false when the feature is off or anything is missing.",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f1de84dc-33b8-444b-94a8-0c1e9cffa561",
+      "name": "Account email: save?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3960,
+        340
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "ae-save",
+              "leftValue": "={{ $json.save === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "224c069c-b510-4eb0-91e9-5521a37775df",
+      "name": "Account email: save to profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        4180,
+        340
+      ],
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "method": "PUT",
+        "nodeCredentialType": "zendeskApi",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $json.url }}"
+      },
+      "credentials": {
+        "zendeskApi": {
+          "id": "yDBGaacw8ekSNOp4",
+          "name": "Development test Zendesk account"
+        }
+      },
+      "notes": "PUT /api/v2/users/{requester_id} with user_fields. Fail-open: an error continues to Return: matched.",
       "onError": "continueRegularOutput",
       "retryOnFail": true,
       "maxTries": 2,
@@ -1035,6 +1116,46 @@
       ]
     },
     "Post account note": {
+      "main": [
+        [
+          {
+            "node": "Account email: build update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Account email: build update": {
+      "main": [
+        [
+          {
+            "node": "Account email: save?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Account email: save?": {
+      "main": [
+        [
+          {
+            "node": "Account email: save to profile",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return: matched",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Account email: save to profile": {
       "main": [
         [
           {
