@@ -3,7 +3,7 @@
   "name": "workflows backup",
   "description": "",
   "active": true,
-  "activeVersionId": "c69575e6-ad92-4d78-a413-b8008ae722dc",
+  "activeVersionId": "436fa320-f472-489c-81a4-1e16bc75154c",
   "createdAt": "2026-04-29T10:52:05.621Z",
   "updatedAt": "2026-12-04T07:45:58.984Z",
   "isArchived": false,
@@ -531,7 +531,7 @@
     }
   ],
   "activeVersion": {
-    "versionId": "c69575e6-ad92-4d78-a413-b8008ae722dc",
+    "versionId": "436fa320-f472-489c-81a4-1e16bc75154c",
     "workflowId": "AhKaEVQyC9yG5VGs",
     "nodes": [
       {
@@ -623,14 +623,14 @@
       },
       {
         "parameters": {
-          "jsCode": "// Runs once, after the commits (or straight away when nothing changed).\nconst prepItems = $('Prepare Commit').all().map(i => i.json);\nconst stats = (prepItems[0] && prepItems[0].stats) || { listed: 0, unchanged: 0, toCommit: 0, fetchFailed: [] };\nconst toCommit = prepItems.filter(j => j.noop !== true);\nlet commits = [];\nif (toCommit.length > 0) {\n  try { commits = $('Commit to GitHub').all().map(i => i.json); } catch (e) { commits = []; }\n}\nlet committed = 0;\nlet added = 0;\nconst failures = (stats.fetchFailed || []).slice();\nfor (let i = 0; i < toCommit.length; i++) {\n  const c = commits[i] || {};\n  if (c.commit && typeof c.commit.sha === 'string') {\n    committed += 1;\n    if (toCommit[i].isNew) added += 1;\n    continue;\n  }\n  let msg = 'Unknown error';\n  if (c.error) { msg = c.error.message || JSON.stringify(c.error); }\n  else if (c.message) { msg = c.message; }\n  failures.push({ file: toCommit[i].filename, error: String(msg).slice(0, 200) });\n}\nconst ok = stats.unchanged + committed;\nconst failed = failures.length;\nconst status = failed === 0 ? 'success' : (ok === 0 ? 'failure' : 'partial');\nconst icon = status === 'success' ? ':white_check_mark:' : (status === 'partial' ? ':warning:' : ':x:');\nconst dateStr = new Date().toISOString().slice(0, 10);\nlet message = icon + ' *n8n Backup ' + dateStr + '* - ' + ok + '/' + stats.listed + ' workflows backed up to `antonioefm/n8nbackup` (' + committed + ' changed' + (added > 0 ? ', of which ' + added + ' new' : '') + ', ' + stats.unchanged + ' unchanged)';\nif (failed > 0) {\n  message += '\\n\\n*Issues (' + failed + '):*\\n';\n  for (const f of failures.slice(0, 10)) { message += '- `' + f.file + '`: ' + f.error + '\\n'; }\n  if (failed > 10) { message += '_...and ' + (failed - 10) + ' more_'; }\n}\nreturn [{ json: { status: status, listed: stats.listed, committed: committed, added: added, unchanged: stats.unchanged, failed: failed, message: message } }];"
+          "jsCode": "// Runs once: after the last commit (fed by the loop's \"done\" output: one GitHub response per file, in commit order)\n// or straight away when nothing changed.\nconst prepItems = $('Prepare Commit').all().map(i => i.json);\nconst stats = (prepItems[0] && prepItems[0].stats) || { listed: 0, unchanged: 0, toCommit: 0, fetchFailed: [] };\nconst toCommit = prepItems.filter(j => j.noop !== true);\nconst commits = toCommit.length > 0 ? $input.all().map(i => i.json) : [];\nlet committed = 0;\nlet added = 0;\nconst failures = (stats.fetchFailed || []).slice();\nfor (let i = 0; i < toCommit.length; i++) {\n  const c = commits[i] || {};\n  if (c.commit && typeof c.commit.sha === 'string') {\n    committed += 1;\n    if (toCommit[i].isNew) added += 1;\n    continue;\n  }\n  let msg = 'Unknown error';\n  if (c.error) { msg = c.error.message || JSON.stringify(c.error); }\n  else if (c.message) { msg = c.message; }\n  failures.push({ file: toCommit[i].filename, error: String(msg).slice(0, 200) });\n}\nconst ok = stats.unchanged + committed;\nconst failed = failures.length;\nconst status = failed === 0 ? 'success' : (ok === 0 ? 'failure' : 'partial');\nconst icon = status === 'success' ? ':white_check_mark:' : (status === 'partial' ? ':warning:' : ':x:');\nconst dateStr = new Date().toISOString().slice(0, 10);\nlet message = icon + ' *n8n Backup ' + dateStr + '* - ' + ok + '/' + stats.listed + ' workflows backed up to `antonioefm/n8nbackup` (' + committed + ' changed' + (added > 0 ? ', of which ' + added + ' new' : '') + ', ' + stats.unchanged + ' unchanged)';\nif (failed > 0) {\n  message += '\\n\\n*Issues (' + failed + '):*\\n';\n  for (const f of failures.slice(0, 10)) { message += '- `' + f.file + '`: ' + f.error + '\\n'; }\n  if (failed > 10) { message += '_...and ' + (failed - 10) + ' more_'; }\n}\nreturn [{ json: { status: status, listed: stats.listed, committed: committed, added: added, unchanged: stats.unchanged, failed: failed, message: message } }];"
         },
         "id": "c7a23b9b-02e8-49dd-b09c-b2f082b1ca02",
         "name": "Build Summary",
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
         "position": [
-          2032,
+          2480,
           400
         ],
         "alwaysOutputData": true
@@ -653,7 +653,7 @@
         "type": "n8n-nodes-base.slack",
         "typeVersion": 2.4,
         "position": [
-          2256,
+          2704,
           400
         ],
         "webhookId": "5311f757-f91b-456b-9e99-f4438e2b9dbe",
@@ -736,22 +736,15 @@
           "sendBody": true,
           "specifyBody": "json",
           "jsonBody": "={{ $json.bodyJson }}",
-          "options": {
-            "batching": {
-              "batch": {
-                "batchInterval": 1000,
-                "batchSize": 1
-              }
-            }
-          }
+          "options": {}
         },
         "id": "18cafef5-8a1c-4175-9c7d-4a455894861b",
         "name": "Commit to GitHub",
         "type": "n8n-nodes-base.httpRequest",
         "typeVersion": 4.4,
         "position": [
-          1808,
-          304
+          2032,
+          192
         ],
         "alwaysOutputData": true,
         "credentials": {
@@ -843,6 +836,36 @@
           },
           "options": {}
         }
+      },
+      {
+        "id": "608fbd93-e786-43fa-b6c8-9d6bfa1c5d83",
+        "name": "Commit one at a time",
+        "type": "n8n-nodes-base.splitInBatches",
+        "typeVersion": 3,
+        "position": [
+          1808,
+          288
+        ],
+        "parameters": {
+          "batchSize": 1,
+          "options": {}
+        }
+      },
+      {
+        "id": "b9f80c99-1ea3-4014-8c50-43477530b239",
+        "name": "Pause 1s",
+        "type": "n8n-nodes-base.wait",
+        "typeVersion": 1.1,
+        "position": [
+          2256,
+          192
+        ],
+        "parameters": {
+          "amount": 1,
+          "resume": "timeInterval",
+          "unit": "seconds"
+        },
+        "webhookId": "7dbc34da-cc59-4d2a-87ba-d092b1cbef5b"
       }
     ],
     "connections": {
@@ -927,7 +950,7 @@
         "main": [
           [
             {
-              "node": "Commit to GitHub",
+              "node": "Commit one at a time",
               "type": "main",
               "index": 0
             }
@@ -941,11 +964,40 @@
           ]
         ]
       },
-      "Commit to GitHub": {
+      "Commit one at a time": {
         "main": [
           [
             {
               "node": "Build Summary",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Commit to GitHub",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Commit to GitHub": {
+        "main": [
+          [
+            {
+              "node": "Pause 1s",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Pause 1s": {
+        "main": [
+          [
+            {
+              "node": "Commit one at a time",
               "type": "main",
               "index": 0
             }
@@ -955,19 +1007,19 @@
     },
     "nodeGroups": [],
     "authors": "Antonio antonio.marusic@efuturemedia.com (via MCP)",
-    "name": "Skip unchanged files, drop per-item loop",
-    "description": "The loop version backed up all 442 workflows but took 39 min and made one GitHub commit per workflow every night (close to GitHub's 500 writes/hour limit). Now: read the repo file list once, fetch each workflow in one batched node run, compare its git blob SHA with the repo, and commit only new or changed files (one at a time, 1s apart). Summary reports changed, new, unchanged and failed counts.",
+    "name": "Commit files one at a time (fix GitHub 409s)",
+    "description": "Serial commits via Loop Over Items (batch 1) + 1s pause, replacing HTTP batching that let commits overlap and fail with 409 \"is at X but expected Y\". Tested 2026-12-04 (exec 1121904): 486/486, 0 issues. Rollback: c69575e6-ad92-4d78-a413-b8008ae722dc.",
     "autosaved": false,
-    "createdAt": "2026-10-28T14:39:15.928Z",
-    "updatedAt": "2026-10-28T14:39:15.928Z",
+    "createdAt": "2026-12-04T07:45:58.985Z",
+    "updatedAt": "2026-12-04T07:47:32.000Z",
     "workflowPublishHistory": [
       {
-        "id": 3159,
+        "id": 3546,
         "workflowId": "AhKaEVQyC9yG5VGs",
-        "versionId": "c69575e6-ad92-4d78-a413-b8008ae722dc",
+        "versionId": "436fa320-f472-489c-81a4-1e16bc75154c",
         "event": "activated",
         "userId": "6c3517ce-9655-4c91-8b84-23fe9d042f7e",
-        "createdAt": "2026-10-28T14:41:57.780Z"
+        "createdAt": "2026-12-04T07:47:31.993Z"
       }
     ]
   },
